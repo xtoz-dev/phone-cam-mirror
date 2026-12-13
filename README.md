@@ -1,21 +1,23 @@
 # PhoneCam
 
-iPhone-Kamera -> PC (ohne Wasserzeichen), mit wenig Delay, nutzbar in OBS.
-Die App sendet JPEG-Bilder direkt per TCP (kein Browser, kein Umweg) an `phonecam_receiver.py` auf dem PC.
+iPhone-Kamera -> PC (ohne Wasserzeichen), mit wenig Delay, als virtuelle Webcam oder OBS-Quelle.
+Die App sendet JPEG-Bilder direkt per TCP an `phonecam_receiver.py` auf dem PC.
 
 ## IPA bauen (wie bei FitnessFlow, ohne Mac)
-1. Den **Inhalt** dieses Ordners in ein neues GitHub-Repo pushen (inkl. `.github/`).
-2. GitHub -> Actions -> **Build unsigned iPhone IPA** -> Run workflow.
-3. Artifact `PhoneCam-unsigned-ipa` herunterladen, mit Sideloadly / AltStore / SideStore aufs iPhone installieren.
+1. Den **Inhalt** dieses Ordners in ein GitHub-Repo pushen (inkl. `.github/`).
+2. Actions -> **Build unsigned iPhone IPA** -> Run workflow.
+3. Artifact `PhoneCam-unsigned-ipa` laden, mit Sideloadly / AltStore / SideStore installieren.
 
-(Mit Mac: `brew install xcodegen && xcodegen generate`, dann `PhoneCam.xcodeproj` in Xcode oeffnen.)
+## Bildausrichtung
+- **Auto**: folgt der Handy-Lage (hoch, quer, kopfueber) - Handy einfach drehen.
+- **Hochformat / Querformat**: feste Ausrichtung.
+- **Drehen**: dreht zusaetzlich um 90 Grad (falls das Bild doch mal verkehrt ist). **Spiegeln**: Seitenverkehrt.
+- Die Vorschau in der App zeigt genau das Bild, das am PC ankommt.
+- Die Handy-Bedienung bleibt im Hochformat; Auto-Drehung nutzt den Lagesensor (Hochformat-Sperre im
+  Kontrollzentrum stoert nicht).
 
-## Benutzen
-1. PC: `pip install aiohttp` und `python phonecam_receiver.py`
-2. iPhone (gleiches WLAN): App oeffnen, Kamera erlauben, "Lokales Netzwerk" erlauben,
-   PC-IP eintragen (steht im Terminal), Port 5000, **Verbinden**. Handy quer halten (Kamera-Seite links).
-3. OBS: Quelle -> Browser -> `http://localhost:8080/view` (1280x720)
-   oder Medienquelle -> `http://localhost:8080/stream.mjpg`.
-
-Tipp fuer minimalen Delay: iPhone per USB-Kabel anschliessen und "Persoenlicher Hotspot" einschalten,
-dann die IP des PCs im Hotspot-Netz (meist 172.20.10.x) verwenden. Oder 5-GHz-WLAN nutzen.
+## PC
+1. `install_pc.bat` ausfuehren (einmalig) und OBS Studio installieren.
+2. `start_phonecam.bat` starten, IP in der App eintragen, Verbinden.
+3. Als Webcam waehlen: "OBS Virtual Camera" (Discord, Zoom, Teams, Chrome ...).
+   In OBS selbst lieber Browser-Quelle `http://localhost:8080/view` nehmen.

@@ -24,7 +24,7 @@ targets:
         NSCameraUsageDescription: PhoneCam sendet das Kamerabild an deinen PC.
         NSLocalNetworkUsageDescription: PhoneCam verbindet sich mit deinem PC im lokalen Netzwerk.
         UISupportedInterfaceOrientations:
-          - UIInterfaceOrientationLandscapeRight
+          - UIInterfaceOrientationPortrait
 schemes:
   PhoneCam:
     build:

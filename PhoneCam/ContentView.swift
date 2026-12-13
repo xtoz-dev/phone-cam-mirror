@@ -1,5 +1,4 @@
 import SwiftUI
-import AVFoundation
 
 struct ContentView: View {
     @StateObject private var streamer = CameraStreamer()
@@ -7,16 +6,16 @@ struct ContentView: View {
     @AppStorage("port") private var port = "5000"
     @AppStorage("quality") private var quality = 0.7
     @AppStorage("fullHD") private var fullHD = false
+    @AppStorage("mode") private var mode = 0        // 0 Auto, 1 Hoch, 2 Quer
+    @AppStorage("turns") private var turns = 0
+    @AppStorage("mirror") private var mirror = false
     @State private var showControls = true
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            CameraPreview(session: streamer.session)
-                .ignoresSafeArea()
-                .onTapGesture { withAnimation { showControls.toggle() } }
 
-            VStack {
+            VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Circle()
                         .fill(streamer.connected ? Color.green : Color.red)
@@ -24,12 +23,22 @@ struct ContentView: View {
                     Text(streamer.connected ? "\(streamer.status) · \(streamer.fps) FPS" : streamer.status)
                         .font(.footnote.bold())
                     Spacer()
-                    Text("Tippen = Menue an/aus").font(.caption2).opacity(0.6)
+                    Text("Bild tippen = Menue an/aus").font(.caption2).opacity(0.6)
                 }
                 .padding(8)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
 
-                Spacer()
+                // Vorschau = exakt das Bild, das am PC ankommt
+                Group {
+                    if let img = streamer.preview {
+                        Image(uiImage: img).resizable().scaledToFit()
+                    } else {
+                        Text("Kamera startet...").foregroundColor(.gray)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { withAnimation { showControls.toggle() } }
 
                 if showControls { controls }
             }
@@ -39,10 +48,18 @@ struct ContentView: View {
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true   // Display bleibt an
             streamer.startCamera(fullHD: fullHD, quality: quality)
+            applyLayout()
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: fullHD) { streamer.setFullHD($0) }
         .onChange(of: quality) { streamer.setQuality($0) }
+        .onChange(of: mode) { _ in applyLayout() }
+        .onChange(of: turns) { _ in applyLayout() }
+        .onChange(of: mirror) { _ in applyLayout() }
+    }
+
+    private func applyLayout() {
+        streamer.setLayout(mode: mode, turns: turns, mirror: mirror)
     }
 
     private var controls: some View {
@@ -56,54 +73,44 @@ struct ContentView: View {
                 TextField("Port", text: $port)
                     .keyboardType(.numberPad)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 80)
-                Button(streamer.connected ? "Trennen" : "Verbinden") {
-                    if streamer.connected {
-                        streamer.disconnect()
-                    } else {
-                        streamer.connect(host: host.trimmingCharacters(in: .whitespaces), port: port)
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(streamer.connected ? .red : .blue)
+                    .frame(width: 70)
             }
-            HStack(spacing: 16) {
+            Button {
+                if streamer.connected {
+                    streamer.disconnect()
+                } else {
+                    streamer.connect(host: host.trimmingCharacters(in: .whitespaces), port: port)
+                }
+            } label: {
+                Text(streamer.connected ? "Trennen" : "Verbinden").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(streamer.connected ? .red : .blue)
+
+            Picker("Ausrichtung", selection: $mode) {
+                Text("Auto").tag(0)
+                Text("Hochformat").tag(1)
+                Text("Querformat").tag(2)
+            }
+            .pickerStyle(.segmented)
+
+            HStack(spacing: 14) {
+                Button { turns = (turns + 1) % 4 } label: {
+                    Label("Drehen", systemImage: "rotate.right")
+                }
+                Toggle("Spiegeln", isOn: $mirror).fixedSize()
+                Spacer()
                 Button { streamer.switchCamera() } label: {
-                    Label("Kamera wechseln", systemImage: "camera.rotate")
+                    Label("Kamera", systemImage: "camera.rotate")
                 }
+            }
+            HStack(spacing: 14) {
                 Toggle("1080p", isOn: $fullHD).fixedSize()
-                HStack {
-                    Text("Qualitaet").font(.caption)
-                    Slider(value: $quality, in: 0.3...0.95)
-                }
+                Text("Qualitaet").font(.caption)
+                Slider(value: $quality, in: 0.3...0.95)
             }
         }
         .padding(12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
-}
-
-// MARK: Kamera-Vorschau
-
-final class PreviewView: UIView {
-    override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-    var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        if let c = previewLayer.connection { applyLandscape(c) }
-    }
-}
-
-struct CameraPreview: UIViewRepresentable {
-    let session: AVCaptureSession
-
-    func makeUIView(context: Context) -> PreviewView {
-        let v = PreviewView()
-        v.previewLayer.session = session
-        v.previewLayer.videoGravity = .resizeAspect
-        return v
-    }
-
-    func updateUIView(_ uiView: PreviewView, context: Context) {}
 }

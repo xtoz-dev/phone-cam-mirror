@@ -4,8 +4,8 @@ import ImageIO
 import Network
 import UIKit
 
-/// Kamera immer im Querformat (Sensor-Ausrichtung) ausgeben.
-func applyLandscape(_ c: AVCaptureConnection) {
+/// Kamera-Ausgabe immer im "nativen" Sensor-Format liefern; gedreht wird danach per Software.
+func applyNativeOrientation(_ c: AVCaptureConnection) {
     if #available(iOS 17.0, *) {
         if c.isVideoRotationAngleSupported(0) { c.videoRotationAngle = 0 }
     } else if c.isVideoOrientationSupported {
@@ -13,18 +13,20 @@ func applyLandscape(_ c: AVCaptureConnection) {
     }
 }
 
-/// Nimmt Kamerabilder auf, kodiert sie als JPEG und schickt sie per TCP an den PC.
-/// Protokoll: [4 Byte Laenge (big endian)][JPEG-Daten] pro Bild.
+/// Nimmt Kamerabilder auf, dreht sie passend zur Handy-Lage, kodiert sie als JPEG und
+/// schickt sie per TCP an den PC. Protokoll: [4 Byte Laenge (big endian)][JPEG] pro Bild.
 final class CameraStreamer: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     @Published var status = "Nicht verbunden"
     @Published var connected = false
     @Published var fps = 0
+    @Published var preview: UIImage?      // genau das Bild, das der PC bekommt
 
     let session = AVCaptureSession()
     private let output = AVCaptureVideoDataOutput()
     private let queue = DispatchQueue(label: "phonecam.queue", qos: .userInteractive)
     private let ciContext = CIContext()
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    private var orientationObserver: NSObjectProtocol?
 
     // Die folgenden Variablen werden nur auf `queue` benutzt.
     private var tcp: NWConnection?
@@ -36,11 +38,17 @@ final class CameraStreamer: NSObject, ObservableObject, AVCaptureVideoDataOutput
     private var quality: CGFloat = 0.7
     private var configured = false
     private var frames = 0
+    private var frameIndex = 0
     private var lastFPS = CACurrentMediaTime()
+    private var deviceOrientation: UIDeviceOrientation = .portrait
+    private var orientationMode = 0        // 0 = Auto (Handy-Lage), 1 = Hochformat, 2 = Querformat
+    private var turns = 0                  // zusaetzliche 90-Grad-Drehungen im Uhrzeigersinn
+    private var mirror = false
 
     // MARK: Kamera
 
     func startCamera(fullHD: Bool, quality: Double) {
+        DispatchQueue.main.async { self.startOrientationUpdates() }
         AVCaptureDevice.requestAccess(for: .video) { granted in
             guard granted else {
                 DispatchQueue.main.async { self.status = "Kein Kamerazugriff (Einstellungen)" }
@@ -62,12 +70,15 @@ final class CameraStreamer: NSObject, ObservableObject, AVCaptureVideoDataOutput
         }
     }
 
-    func setFullHD(_ on: Bool) {
-        queue.async { self.fullHD = on; self.configureSession() }
-    }
+    func setFullHD(_ on: Bool) { queue.async { self.fullHD = on; self.configureSession() } }
+    func setQuality(_ q: Double) { queue.async { self.quality = CGFloat(q) } }
 
-    func setQuality(_ q: Double) {
-        queue.async { self.quality = CGFloat(q) }
+    func setLayout(mode: Int, turns: Int, mirror: Bool) {
+        queue.async {
+            self.orientationMode = mode
+            self.turns = ((turns % 4) + 4) % 4
+            self.mirror = mirror
+        }
     }
 
     private func configureSession() {
@@ -89,7 +100,7 @@ final class CameraStreamer: NSObject, ObservableObject, AVCaptureVideoDataOutput
             output.setSampleBufferDelegate(self, queue: queue)
             if session.canAddOutput(output) { session.addOutput(output); configured = true }
         }
-        if let c = output.connection(with: .video) { applyLandscape(c) }
+        if let c = output.connection(with: .video) { applyNativeOrientation(c) }
         session.commitConfiguration()
 
         // 30 FPS festlegen (nach commit, sonst setzt das Preset es zurueck)
@@ -101,6 +112,44 @@ final class CameraStreamer: NSObject, ObservableObject, AVCaptureVideoDataOutput
                 device.unlockForConfiguration()
             } catch {}
         }
+    }
+
+    // MARK: Handy-Lage (Hoch/Quer) per Sensor
+
+    private func startOrientationUpdates() {   // Main-Thread
+        guard orientationObserver == nil else { return }
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        reportOrientation()
+        orientationObserver = NotificationCenter.default.addObserver(
+            forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.reportOrientation() }
+    }
+
+    private func reportOrientation() {
+        let o = UIDevice.current.orientation
+        guard o.isPortrait || o.isLandscape else { return }   // flach liegend ignorieren
+        queue.async { self.deviceOrientation = o }
+    }
+
+    /// Dreht das Sensorbild aufrecht (je nach Handy-Lage), plus manuelle Drehung/Spiegelung.
+    private func upright(_ src: CIImage) -> CIImage {
+        let o: UIDeviceOrientation
+        switch orientationMode {
+        case 1: o = .portrait
+        case 2: o = .landscapeLeft
+        default: o = deviceOrientation
+        }
+        let exif: CGImagePropertyOrientation
+        switch o {
+        case .portrait:           exif = .right
+        case .portraitUpsideDown: exif = .left
+        case .landscapeRight:     exif = .down
+        default:                  exif = .up      // landscapeLeft = Sensor-Ausrichtung
+        }
+        var img = src.oriented(exif)
+        for _ in 0..<turns { img = img.oriented(.right) }
+        if mirror { img = img.oriented(.upMirrored) }
+        return img
     }
 
     // MARK: Netzwerk
@@ -150,19 +199,31 @@ final class CameraStreamer: NSObject, ObservableObject, AVCaptureVideoDataOutput
         }
     }
 
-    // MARK: Bilder senden
+    // MARK: Bilder verarbeiten und senden
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
-        // Laeuft auf `queue`. Wenn das Netz hinterherhinkt, Bild einfach ueberspringen.
-        guard ready, inFlight < 2, let tcp = tcp,
-              let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        guard let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        frameIndex += 1
+        let wantSend = ready && inFlight < 2 && tcp != nil   // Netz hinkt hinterher -> Bild ueberspringen
+        let wantPreview = frameIndex % 2 == 0
+        guard wantSend || wantPreview else { return }
 
-        let image = CIImage(cvPixelBuffer: pixels)
+        let image = upright(CIImage(cvPixelBuffer: pixels))
+
+        if wantPreview {
+            let s = 640 / max(image.extent.width, image.extent.height, 1)
+            let small = image.transformed(by: CGAffineTransform(scaleX: s, y: s))
+            if let cg = ciContext.createCGImage(small, from: small.extent) {
+                let ui = UIImage(cgImage: cg)
+                DispatchQueue.main.async { self.preview = ui }
+            }
+        }
+
+        guard wantSend, let tcp = tcp else { return }
         let key = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
         guard let jpeg = ciContext.jpegRepresentation(of: image, colorSpace: colorSpace,
                                                       options: [key: quality]) else { return }
-
         var length = UInt32(jpeg.count).bigEndian
         var packet = Data(bytes: &length, count: 4)
         packet.append(jpeg)
