@@ -1,0 +1,32 @@
+name: PhoneCam
+options:
+  bundleIdPrefix: dev.xtoz
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  PhoneCam:
+    type: application
+    platform: iOS
+    sources:
+      - PhoneCam
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.xtoz.phonecam
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+    info:
+      path: PhoneCam/Info.plist
+      properties:
+        CFBundleDisplayName: PhoneCam
+        UILaunchScreen: {}
+        NSCameraUsageDescription: PhoneCam sendet das Kamerabild an deinen PC.
+        NSLocalNetworkUsageDescription: PhoneCam verbindet sich mit deinem PC im lokalen Netzwerk.
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeRight
+schemes:
+  PhoneCam:
+    build:
+      targets:
+        PhoneCam: all
